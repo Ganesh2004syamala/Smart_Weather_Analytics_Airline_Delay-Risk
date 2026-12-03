@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Weather Analytics &amp; Airline Delay-Risk</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg-main: #0b1120;
+      --bg-card: #111827;
+      --bg-soft: #1e293b;
+      --border: rgba(148, 163, 184, 0.16);
+      --accent: #38bdf8;
+    }
+    body {
+      background: var(--bg-main);
+      color: #e2e8f0;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+    }
+    .navbar-custom {
+      background: rgba(15, 23, 42, 0.92);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+    }
+    .glass-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+    }
+    .hero-card {
+      background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 55%, #1e1b4b 100%);
+      border-radius: 18px;
+      color: #fff;
+    }
+    .nav-pills .nav-link {
+      color: #94a3b8;
+      border-radius: 10px;
+      font-weight: 500;
+    }
+    .nav-pills .nav-link.active {
+      background: #0284c7;
+      color: #fff;
+    }
+    .hourly-strip {
+      display: flex;
+      gap: 12px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+    }
+    .hour-pill {
+      min-width: 105px;
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      text-align: center;
+    }
+    .form-control, .form-select {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      color: #f8fafc;
+    }
+    .form-control:focus, .form-select:focus {
+      background: var(--bg-soft);
+      color: #fff;
+      border-color: var(--accent);
+      box-shadow: none;
+    }
+    .dropdown-results {
+      position: relative;
+      z-index: 20;
+    }
+    .table-dark-custom {
+      --bs-table-bg: transparent;
+      --bs-table-color: #e2e8f0;
+      --bs-table-border-color: rgba(148, 163, 184, 0.15);
+    }
+    .risk-badge-low { background: #16a34a; }
+    .risk-badge-mod { background: #d97706; }
+    .risk-badge-high { background: #dc2626; }
+  </style>
+</head>
+<body>
+
+<!-- Top Navigation -->
+<nav class="navbar navbar-custom sticky-top py-2">
+  <div class="container-fluid px-3 px-lg-4 d-flex justify-content-between align-items-center">
+    <div class="d-flex align-items-center gap-2">
+      <span class="fs-4">⛅</span>
+      <div>
+        <div class="fw-bold lh-1">Smart Weather Analytics</div>
+        <small class="text-info">Live Open-Meteo + Spring Boot + MySQL</small>
+      </div>
+    </div>
+    <div class="d-flex align-items-center gap-3">
+      <span class="badge bg-dark border border-secondary text-light px-3 py-2">
+        👤 <span th:text="${userName}">User</span>
+      </span>
+      <form th:action="@{/logout}" method="post" class="m-0">
+        <button type="submit" class="btn btn-sm btn-outline-danger">Logout</button>
+      </form>
+    </div>
+  </div>
+</nav>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+  <!-- Tabs -->
+  <ul class="nav nav-pills gap-2 mb-4" id="mainTabs" role="tablist">
+    <li class="nav-item"><button class="nav-link active" data-bs-toggle="pill" data-bs-target="#tab-overview">🌦️ Overview &amp; Forecast</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-analytics">📊 Weather Analytics</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-compare" onclick="initCompareTab()">⚖️ City Comparison</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-airline" onclick="runAirlineAnalysis()">✈️ Airline Delay-Risk</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-saved" onclick="loadFavoritesAndHistory()">⭐ Favorites &amp; History</button></li>
+  </ul>
+
+  <!-- Global Error Alert -->
+  <div id="globalAlert" class="alert alert-warning d-none py-2 small"></div>
+
+  <div class="tab-content">
+
+    <!-- ================= TAB 1: OVERVIEW & FORECAST ================= -->
+    <div class="tab-pane fade show active" id="tab-overview">
+      <!-- City Search Bar -->
+      <div class="glass-card p-3 mb-4">
+        <div class="row g-2 align-items-center">
+          <div class="col-md-7">
+            <input id="citySearchInput" class="form-control" placeholder="Search city (e.g., Hyderabad, Vijayawada, Mumbai, Delhi)..."
+                   onkeydown="if(event.key==='Enter') searchCities()">
+          </div>
+          <div class="col-md-3">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="indiaOnlyCheck" checked>
+              <label class="form-check-label small" for="indiaOnlyCheck">India locations only (IN)</label>
+            </div>
+          </div>
+          <div class="col-md-2 d-grid">
+            <button class="btn btn-info fw-semibold text-dark" onclick="searchCities()">Search</button>
+          </div>
+        </div>
+        <div id="searchDropdown" class="list-group mt-2 dropdown-results"></div>
+      </div>
+
+      <!-- Hero Current Weather -->
+      <div class="row g-3 mb-4">
+        <div class="col-lg-7">
+          <div class="hero-card p-4 h-100 d-flex flex-column justify-content-between">
+            <div class="d-flex justify-content-between align-items-start">
+              <div>
+                <h2 class="fw-bold mb-0" id="heroCity">Loading Hyderabad...</h2>
+                <div class="small opacity-75" id="heroMeta">Fetching live data from Spring Boot API...</div>
+              </div>
+              <button id="favBtn" class="btn btn-sm btn-light fw-semibold" onclick="saveCurrentFavorite()">⭐ Save Favorite</button>
+            </div>
+            <div class="d-flex align-items-center justify-content-between my-3">
+              <div class="d-flex align-items-center gap-3">
+                <div class="display-3" id="heroIcon">⛅</div>
+                <div>
+                  <div class="display-3 fw-bold lh-1" id="heroTemp">--°C</div>
+                  <div class="fs-5 mt-1" id="heroCondition">--</div>
+                </div>
+              </div>
+              <div class="text-end small">
+                <div>Feels Like: <strong id="heroFeels">--</strong></div>
+                <div>Humidity: <strong id="heroHumidity">--</strong></div>
+                <div>Wind: <strong id="heroWind">--</strong></div>
+                <div>Cloud Cover: <strong id="heroCloud">--</strong></div>
+                <div>Precipitation: <strong id="heroPrecip">--</strong></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Advisories & Smart Recommendations -->
+        <div class="col-lg-5">
+          <div class="glass-card p-3 mb-3">
+            <h6 class="text-info fw-semibold mb-2">⚠️ Application Weather Advisories</h6>
+            <ul id="advisoriesList" class="small mb-0 ps-3"></ul>
+          </div>
+          <div class="glass-card p-3">
+            <h6 class="text-success fw-semibold mb-2">🏃 Smart Activity Recommendations</h6>
+            <ul id="activitiesList" class="small mb-0 ps-3"></ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- 24-Hour Scrollable Strip & Chart -->
+      <div class="glass-card p-3 mb-4">
+        <h6 class="fw-semibold mb-3">🕒 Next 24 Hours Forecast</h6>
+        <div id="hourlyStrip" class="hourly-strip mb-3"></div>
+        <canvas id="hourlyChart" height="80"></canvas>
+      </div>
+
+      <!-- 7-Day Forecast Cards & Bar Chart -->
+      <div class="glass-card p-3">
+        <h6 class="fw-semibold mb-3">📅 7-Day Forecast</h6>
+        <div id="dailyCards" class="row g-2 mb-4"></div>
+        <canvas id="dailyChart" height="80"></canvas>
+      </div>
+    </div>
+
+    <!-- ================= TAB 2: WEATHER ANALYTICS ================= -->
+    <div class="tab-pane fade" id="tab-analytics">
+      <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3"><div class="glass-card p-3"><div class="small text-secondary">7-Day Avg High</div><h3 class="text-danger fw-bold mb-0" id="kpiAvgMax">--</h3></div></div>
+        <div class="col-6 col-md-3"><div class="glass-card p-3"><div class="small text-secondary">7-Day Avg Low</div><h3 class="text-info fw-bold mb-0" id="kpiAvgMin">--</h3></div></div>
+        <div class="col-6 col-md-3"><div class="glass-card p-3"><div class="small text-secondary">Total Expected Rain</div><h3 class="text-primary fw-bold mb-0" id="kpiTotalRain">--</h3></div></div>
+        <div class="col-6 col-md-3"><div class="glass-card p-3"><div class="small text-secondary">Peak Wind Gust</div><h3 class="text-warning fw-bold mb-0" id="kpiMaxGust">--</h3></div></div>
+      </div>
+      <div class="row g-3">
+        <div class="col-lg-5">
+          <div class="glass-card p-3 h-100">
+            <h6 class="fw-semibold mb-3">Weather Condition Distribution (7 Days)</h6>
+            <canvas id="condPieChart" height="190"></canvas>
+          </div>
+        </div>
+        <div class="col-lg-7">
+          <div class="glass-card p-3 h-100">
+            <h6 class="fw-semibold mb-3">48-Hour Rain Probability &amp; Wind Gusts</h6>
+            <canvas id="rainWindChart" height="145"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= TAB 3: CITY COMPARISON ================= -->
+    <div class="tab-pane fade" id="tab-compare">
+      <div class="glass-card p-3 mb-3">
+        <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+          <div>
+            <h6 class="fw-semibold mb-0">Compare 2 to 4 Cities Live</h6>
+            <small class="text-secondary">Pre-loaded with major Indian hubs — search and add up to 4</small>
+          </div>
+          <div class="d-flex gap-2">
+            <input id="compareAddInput" class="form-control form-control-sm" placeholder="Add city (e.g., Vijayawada)">
+            <button class="btn btn-sm btn-info text-dark fw-semibold" onclick="addCompareCity()">Add</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="compareHighlights" class="alert alert-info py-2 small mb-3">Loading city comparison...</div>
+      <div id="compareCards" class="row g-3 mb-4"></div>
+      <div class="glass-card p-3">
+        <h6 class="fw-semibold mb-3">Temperature &amp; Humidity Comparison</h6>
+        <canvas id="compareChart" height="90"></canvas>
+      </div>
+    </div>
+
+    <!-- ================= TAB 4: AIRLINE DELAY-RISK ================= -->
+    <div class="tab-pane fade" id="tab-airline">
+      <div class="glass-card p-3 mb-4">
+        <div class="row g-3 align-items-end">
+          <div class="col-md-5">
+            <label class="form-label small text-secondary">Origin Airport (IATA / ICAO)</label>
+            <select id="originAirport" class="form-select"></select>
+          </div>
+          <div class="col-md-5">
+            <label class="form-label small text-secondary">Destination Airport (IATA / ICAO)</label>
+            <select id="destAirport" class="form-select"></select>
+          </div>
+          <div class="col-md-2 d-grid">
+            <button class="btn btn-info fw-semibold text-dark" onclick="runAirlineAnalysis()">Analyze Route</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="row g-3 mb-3">
+        <div class="col-md-4">
+          <div class="glass-card p-4 text-center h-100">
+            <div class="small text-secondary mb-1">Combined Route Delay-Risk Score</div>
+            <div class="display-3 fw-bold" id="riskScoreVal">--</div>
+            <span id="riskLevelBadge" class="badge fs-6 mt-2">Calculating...</span>
+            <p class="small text-secondary mt-3 mb-0" id="passengerAdvisory"></p>
+          </div>
+        </div>
+        <div class="col-md-4"><div class="glass-card p-3 h-100" id="originCard"></div></div>
+        <div class="col-md-4"><div class="glass-card p-3 h-100" id="destCard"></div></div>
+      </div>
+
+      <div class="glass-card p-3">
+        <h6 class="fw-semibold mb-2">Triggered Student-Project Risk Rules</h6>
+        <ul id="triggeredRules" class="small mb-2 ps-3"></ul>
+        <small class="text-warning">
+          Educational disclaimer: Weather data by Open-Meteo. This delay-risk score uses educational rules and must not be used for operational aviation or flight-safety decisions. Official Indian aviation briefings come from IMD METAR/TAF/SIGMET.
+        </small>
+      </div>
+    </div>
+
+    <!-- ================= TAB 5: FAVORITES & HISTORY (MYSQL) ================= -->
+    <div class="tab-pane fade" id="tab-saved">
+      <div class="row g-4">
+        <div class="col-lg-6">
+          <div class="glass-card p-3 h-100">
+            <h6 class="fw-semibold mb-3">⭐ Your Favorite Cities (MySQL)</h6>
+            <div id="favoritesGrid" class="row g-2"></div>
+          </div>
+        </div>
+        <div class="col-lg-6">
+          <div class="glass-card p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h6 class="fw-semibold mb-0">📜 Recent Search History (MySQL)</h6>
+              <span class="badge bg-info text-dark" id="topSearchedBadge">Most searched: --</span>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-sm table-dark-custom mb-0 small">
+                <thead><tr><th>City</th><th>Coordinates</th><th>Searched At</th></tr></thead>
+                <tbody id="historyTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <footer class="text-center text-secondary small mt-4 pt-3 border-top border-secondary border-opacity-25">
+    Weather data by <a href="https://open-meteo.com/" target="_blank" class="text-info">Open-Meteo</a> (CC BY 4.0) · Educational &amp; Informational Use Only
+  </footer>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script th:inline="none">
+const AIRPORTS = [
+  { code: 'HYD / VOHS', name: 'Hyderabad (Rajiv Gandhi Intl)', lat: 17.2403, lon: 78.4294 },
+  { code: 'DEL / VIDP', name: 'Delhi (Indira Gandhi Intl)', lat: 28.5562, lon: 77.1000 },
+  { code: 'BOM / VABB', name: 'Mumbai (Chhatrapati Shivaji Intl)', lat: 19.0896, lon: 72.8656 },
+  { code: 'BLR / VOBL', name: 'Bengaluru (Kempegowda Intl)', lat: 13.1986, lon: 77.7066 },
+  { code: 'MAA / VOMM', name: 'Chennai Intl', lat: 12.9941, lon: 80.1709 },
+  { code: 'VGA / VOBZ', name: 'Vijayawada Airport', lat: 16.5304, lon: 80.7968 },
+  { code: 'VTZ / VOVZ', name: 'Visakhapatnam Intl', lat: 17.7212, lon: 83.2245 },
+  { code: 'CCU / VECC', name: 'Kolkata (Netaji Subhas Intl)', lat: 22.6547, lon: 88.4467 },
+  { code: 'COK / VOCI', name: 'Kochi Intl', lat: 10.1520, lon: 76.4019 },
+  { code: 'DXB / OMDB', name: 'Dubai Intl', lat: 25.2532, lon: 55.3657 }
+];
+
+let currentCity = { name: 'Hyderabad', admin1: 'Telangana', country: 'India', lat: 17.385, lon: 78.4867 };
+let compareCities = [
+  { name: 'Hyderabad', lat: 17.385, lon: 78.4867 },
+  { name: 'Bengaluru', lat: 12.9716, lon: 77.5946 },
+  { name: 'Chennai', lat: 13.0827, lon: 80.2707 },
+  { name: 'Mumbai', lat: 19.076, lon: 72.8777 }
+];
+let charts = {};
+let compareInitialized = false;
+
+function weatherInfo(code) {
+  if (code === 0) return { label: 'Clear Sky', icon: '☀️' };
+  if (code <= 3) return { label: 'Partly Cloudy', icon: '⛅' };
+  if (code <= 48) return { label: 'Foggy', icon: '🌫️' };
+  if (code <= 57) return { label: 'Drizzle', icon: '🌦️' };
+  if (code <= 67) return { label: 'Rain', icon: '🌧️' };
+  if (code <= 77) return { label: 'Snow', icon: '❄️' };
+  if (code <= 82) return { label: 'Rain Showers', icon: '🌧️' };
+  return { label: 'Thunderstorm', icon: '⛈️' };
+}
+
+function showAlert(msg) {
+  const el = document.getElementById('globalAlert');
+  if (!msg) { el.classList.add('d-none'); return; }
+  el.textContent = msg;
+  el.classList.remove('d-none');
+}
+
+function destroyChart(key) {
+  if (charts[key]) { charts[key].destroy(); delete charts[key]; }
+}
+
+async function fetchForecast(name, lat, lon, logSearch = true) {
+  const url = `/api/weather/forecast?city=${encodeURIComponent(name)}&lat=${lat}&lon=${lon}&logSearch=${logSearch}`;
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || 'Failed to load forecast');
+  return data;
+}
+
+async function searchCities() {
+  const q = document.getElementById('citySearchInput').value.trim();
+  const indiaOnly = document.getElementById('indiaOnlyCheck').checked;
+  if (!q) return;
+  showAlert('');
+  const drop = document.getElementById('searchDropdown');
+  drop.innerHTML = '<div class="list-group-item bg-dark text-secondary small">Searching...</div>';
+
+  try {
+    const res = await fetch(`/api/locations?city=${encodeURIComponent(q)}&indiaOnly=${indiaOnly}`);
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || 'Geocoding failed');
+    const results = data.results || [];
+    drop.innerHTML = '';
+    if (!results.length) {
+      showAlert('City not found. Try another spelling or uncheck India locations only.');
+      return;
+    }
+    results.forEach(loc => {
+      const btn = document.createElement('button');
+      btn.className = 'list-group-item list-group-item-action bg-dark text-light border-secondary';
+      btn.textContent = `${loc.name}${loc.admin1 ? ', ' + loc.admin1 : ''}, ${loc.country} (${loc.latitude.toFixed(2)}, ${loc.longitude.toFixed(2)})`;
+      btn.onclick = () => {
+        drop.innerHTML = '';
+        currentCity = { name: loc.name, admin1: loc.admin1 || '', country: loc.country || '', lat: loc.latitude, lon: loc.longitude };
+        loadCityWeather(currentCity, true);
+      };
+      drop.appendChild(btn);
+    });
+  } catch (e) {
+    drop.innerHTML = '';
+    showAlert('Search error: ' + e.message);
+  }
+}
+
+async function loadCityWeather(city, logSearch = true) {
+  showAlert('');
+  try {
+    const d = await fetchForecast(city.name, city.lat, city.lon, logSearch);
+    renderOverview(city, d);
+    renderAnalytics(d);
+  } catch (e) {
+    showAlert('Weather error: ' + e.message);
+  }
+}
+
+function renderOverview(city, d) {
+  const c = d.current;
+  const info = weatherInfo(c.weather_code);
+  document.getElementById('heroCity').textContent = `${city.name}${city.admin1 ? ', ' + city.admin1 : ''}`;
+  document.getElementById('heroMeta').textContent = `${city.country || ''} · Lat ${city.lat.toFixed(2)}, Lon ${city.lon.toFixed(2)} · Updated ${c.time.replace('T', ' ')}`;
+  document.getElementById('heroIcon').textContent = info.icon;
+  document.getElementById('heroTemp').textContent = `${c.temperature_2m}°C`;
+  document.getElementById('heroCondition').textContent = info.label;
+  document.getElementById('heroFeels').textContent = `${c.apparent_temperature}°C`;
+  document.getElementById('heroHumidity').textContent = `${c.relative_humidity_2m}%`;
+  document.getElementById('heroWind').textContent = `${c.wind_speed_10m} km/h`;
+  document.getElementById('heroCloud').textContent = `${c.cloud_cover}%`;
+  document.getElementById('heroPrecip').textContent = `${c.precipitation} mm`;
+
+  const maxRain = Math.max(...(d.daily.precipitation_probability_max || [0]));
+  const maxUv = d.daily.uv_index_max ? d.daily.uv_index_max[0] : 0;
+
+  // Advisories
+  const adv = [];
+  if (c.temperature_2m >= 40) adv.push('Extreme Heat Advisory (≥ 40°C): Limit outdoor exposure.');
+  if (maxRain >= 80) adv.push('Heavy Rain Possibility (≥ 80%): Carry rain gear & allow travel buffer.');
+  if (c.wind_speed_10m >= 40) adv.push('Strong Wind Warning (≥ 40 km/h): Caution advised outdoors.');
+  if (maxUv >= 8) adv.push(`Very High UV Index (${maxUv}): Use sunscreen & sunglasses.`);
+  if (!adv.length) adv.push('No major application advisories active right now.');
+  document.getElementById('advisoriesList').innerHTML = adv.map(a => `<li>${a}</li>`).join('');
+
+  // Smart Activity Recommendations
+  const act = [];
+  if (c.temperature_2m >= 20 && c.temperature_2m <= 31 && maxRain < 25 && c.wind_speed_10m < 25) {
+    act.push('Great weather for outdoor walking, cycling, or cricket.');
+  } else if (maxRain >= 70) {
+    act.push('Carry an umbrella and prefer indoor activities today.');
+  } else if (c.temperature_2m >= 37) {
+    act.push('Avoid strenuous afternoon workouts; hydrate frequently.');
+  } else {
+    act.push('Comfortable conditions for daily commuting and light outdoor errands.');
+  }
+  document.getElementById('activitiesList').innerHTML = act.map(a => `<li>${a}</li>`).join('');
+
+  // Next 24 hours
+  const hTimes = d.hourly.time.slice(0, 24);
+  const hTemps = d.hourly.temperature_2m.slice(0, 24);
+  const hRain = d.hourly.precipitation_probability.slice(0, 24);
+  const hCodes = d.hourly.weather_code.slice(0, 24);
+
+  document.getElementById('hourlyStrip').innerHTML = hTimes.map((t, i) => `
+    <div class="hour-pill">
+      <div class="small text-secondary">${t.slice(11, 16)}</div>
+      <div class="fs-4">${weatherInfo(hCodes[i]).icon}</div>
+      <div class="fw-bold">${hTemps[i]}°C</div>
+      <div class="small text-info">💧 ${hRain[i] ?? 0}%</div>
+    </div>
+  `).join('');
+
+  destroyChart('hourly');
+  charts.hourly = new Chart(document.getElementById('hourlyChart'), {
+    type: 'line',
+    data: {
+      labels: hTimes.map(t => t.slice(11, 16)),
+      datasets: [
+        { label: 'Temp (°C)', data: hTemps, borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.15)', tension: 0.35, yAxisID: 'y' },
+        { label: 'Rain Prob (%)', data: hRain, borderColor: '#818cf8', borderDash: [5, 5], tension: 0.3, yAxisID: 'y1' }
+      ]
+    },
+    options: {
+      scales: {
+        x: { ticks: { color: '#94a3b8' } },
+        y: { position: 'left', ticks: { color: '#38bdf8' } },
+        y1: { position: 'right', min: 0, max: 100, grid: { drawOnChartArea: false }, ticks: { color: '#818cf8' } }
+      },
+      plugins: { legend: { labels: { color: '#e2e8f0' } } }
+    }
+  });
+
+  // 7-day cards & chart
+  const daily = d.daily;
+  document.getElementById('dailyCards').innerHTML = daily.time.map((dt, i) => {
+    const wi = weatherInfo(daily.weather_code[i]);
+    return `
+      <div class="col-6 col-md-4 col-lg">
+        <div class="p-2 rounded-3 text-center h-100" style="background:#1e293b;border:1px solid rgba(148,163,184,0.15)">
+          <div class="small text-secondary">${dt}</div>
+          <div class="fs-3 my-1">${wi.icon}</div>
+          <div class="small">${wi.label}</div>
+          <div class="fw-bold mt-1"><span class="text-danger">${daily.temperature_2m_max[i]}°</span> / <span class="text-info">${daily.temperature_2m_min[i]}°</span></div>
+          <div class="small text-info">💧 ${daily.precipitation_probability_max[i] ?? 0}%</div>
+        </div>
+      </div>`;
+  }).join('');
+
+  destroyChart('daily');
+  charts.daily = new Chart(document.getElementById('dailyChart'), {
+    type: 'bar',
+    data: {
+      labels: daily.time,
+      datasets: [
+        { label: 'Max °C', data: daily.temperature_2m_max, backgroundColor: '#ef4444', borderRadius: 6 },
+        { label: 'Min °C', data: daily.temperature_2m_min, backgroundColor: '#3b82f6', borderRadius: 6 }
+      ]
+    },
+    options: {
+      scales: { x: { ticks: { color: '#94a3b8' } }, y: { ticks: { color: '#94a3b8' } } },
+      plugins: { legend: { labels: { color: '#e2e8f0' } } }
+    }
+  });
+}
+
+function renderAnalytics(d) {
+  const daily = d.daily;
+  const avgMax = (daily.temperature_2m_max.reduce((a, b) => a + b, 0) / daily.temperature_2m_max.length).toFixed(1);
+  const avgMin = (daily.temperature_2m_min.reduce((a, b) => a + b, 0) / daily.temperature_2m_min.length).toFixed(1);
+  const totalRain = (daily.precipitation_sum.reduce((a, b) => a + (b || 0), 0)).toFixed(1);
+  const maxGust = Math.max(...(daily.wind_gusts_10m_max || [0])).toFixed(1);
+
+  document.getElementById('kpiAvgMax').textContent = `${avgMax}°C`;
+  document.getElementById('kpiAvgMin').textContent = `${avgMin}°C`;
+  document.getElementById('kpiTotalRain').textContent = `${totalRain} mm`;
+  document.getElementById('kpiMaxGust').textContent = `${maxGust} km/h`;
+
+  const counts = {};
+  daily.weather_code.forEach(c => {
+    const lbl = weatherInfo(c).label;
+    counts[lbl] = (counts[lbl] || 0) + 1;
+  });
+
+  destroyChart('pie');
+  charts.pie = new Chart(document.getElementById('condPieChart'), {
+    type: 'doughnut',
+    data: {
+      labels: Object.keys(counts),
+      datasets: [{ data: Object.values(counts), backgroundColor: ['#38bdf8', '#f59e0b', '#6366f1', '#10b981', '#ef4444'] }]
+    },
+    options: { plugins: { legend: { labels: { color: '#e2e8f0' } } } }
+  });
+
+  destroyChart('rainWind');
+  charts.rainWind = new Chart(document.getElementById('rainWindChart'), {
+    type: 'line',
+    data: {
+      labels: d.hourly.time.slice(0, 48).map(t => t.slice(5, 16)),
+      datasets: [
+        { label: 'Rain Prob (%)', data: d.hourly.precipitation_probability.slice(0, 48), borderColor: '#60a5fa', tension: 0.3 },
+        { label: 'Wind Gusts (km/h)', data: d.hourly.wind_gusts_10m.slice(0, 48), borderColor: '#f59e0b', tension: 0.3 }
+      ]
+    },
+    options: {
+      scales: { x: { ticks: { color: '#94a3b8', maxTicksLimit: 10 } }, y: { ticks: { color: '#94a3b8' } } },
+      plugins: { legend: { labels: { color: '#e2e8f0' } } }
+    }
+  });
+}
+
+async function initCompareTab() {
+  if (compareInitialized) return;
+  compareInitialized = true;
+  await renderComparison();
+}
+
+async function addCompareCity() {
+  const name = document.getElementById('compareAddInput').value.trim();
+  if (!name || compareCities.length >= 4) {
+    showAlert(compareCities.length >= 4 ? 'Maximum 4 cities allowed for comparison. Remove one first.' : '');
+    return;
+  }
+  const res = await fetch(`/api/locations?city=${encodeURIComponent(name)}`);
+  const data = await res.json();
+  if (data.results && data.results.length) {
+    const loc = data.results[0];
+    compareCities.push({ name: loc.name, lat: loc.latitude, lon: loc.longitude });
+    document.getElementById('compareAddInput').value = '';
+    renderComparison();
+  }
+}
+
+function removeCompareCity(idx) {
+  if (compareCities.length <= 2) return;
+  compareCities.splice(idx, 1);
+  renderComparison();
+}
+
+async function renderComparison() {
+  const results = await Promise.all(compareCities.map(async c => {
+    const data = await fetchForecast(c.name, c.lat, c.lon, false);
+    return { city: c.name, data };
+  }));
+
+  const warmest = results.reduce((a, b) => a.data.current.temperature_2m > b.data.current.temperature_2m ? a : b);
+  const coolest = results.reduce((a, b) => a.data.current.temperature_2m < b.data.current.temperature_2m ? a : b);
+  const rainiest = results.reduce((a, b) => (a.data.daily.precipitation_probability_max[0] || 0) > (b.data.daily.precipitation_probability_max[0] || 0) ? a : b);
+
+  document.getElementById('compareHighlights').innerHTML =
+    `🔥 Warmest: <strong>${warmest.city} (${warmest.data.current.temperature_2m}°C)</strong> · ` +
+    `❄️ Coolest: <strong>${coolest.city} (${coolest.data.current.temperature_2m}°C)</strong> · ` +
+    `🌧️ Highest Rain Chance: <strong>${rainiest.city} (${rainiest.data.daily.precipitation_probability_max[0] || 0}%)</strong>`;
+
+  document.getElementById('compareCards').innerHTML = results.map((r, i) => `
+    <div class="col-md-6 col-lg-3">
+      <div class="glass-card p-3 h-100">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h5 class="mb-0">${r.city}</h5>
+          ${compareCities.length > 2 ? `<button class="btn btn-sm btn-outline-secondary py-0" onclick="removeCompareCity(${i})">✕</button>` : ''}
+        </div>
+        <div class="fs-2 fw-bold text-info">${r.data.current.temperature_2m}°C</div>
+        <div class="small text-secondary">${weatherInfo(r.data.current.weather_code).icon} ${weatherInfo(r.data.current.weather_code).label}</div>
+        <hr class="border-secondary opacity-25 my-2">
+        <div class="small">Humidity: <strong>${r.data.current.relative_humidity_2m}%</strong></div>
+        <div class="small">Wind: <strong>${r.data.current.wind_speed_10m} km/h</strong></div>
+        <div class="small">Rain Chance: <strong>${r.data.daily.precipitation_probability_max[0] || 0}%</strong></div>
+      </div>
+    </div>
+  `).join('');
+
+  destroyChart('compare');
+  charts.compare = new Chart(document.getElementById('compareChart'), {
+    type: 'bar',
+    data: {
+      labels: results.map(r => r.city),
+      datasets: [
+        { label: 'Temp (°C)', data: results.map(r => r.data.current.temperature_2m), backgroundColor: '#38bdf8' },
+        { label: 'Humidity (%)', data: results.map(r => r.data.current.relative_humidity_2m), backgroundColor: '#818cf8' }
+      ]
+    },
+    options: {
+      scales: { x: { ticks: { color: '#94a3b8' } }, y: { ticks: { color: '#94a3b8' } } },
+      plugins: { legend: { labels: { color: '#e2e8f0' } } }
+    }
+  });
+}
+
+function populateAirports() {
+  const o = document.getElementById('originAirport');
+  const d = document.getElementById('destAirport');
+  AIRPORTS.forEach((a, idx) => {
+    o.add(new Option(`${a.code} — ${a.name}`, idx));
+    d.add(new Option(`${a.code} — ${a.name}`, idx));
+  });
+  o.value = 0; // HYD
+  d.value = 1; // DEL
+}
+
+async function runAirlineAnalysis() {
+  const orig = AIRPORTS[document.getElementById('originAirport').value];
+  const dest = AIRPORTS[document.getElementById('destAirport').value];
+  const [od, dd] = await Promise.all([
+    fetchForecast(orig.code, orig.lat, orig.lon, false),
+    fetchForecast(dest.code, dest.lat, dest.lon, false)
+  ]);
+
+  let score = 0;
+  const rules = [];
+  const routeLegs = [ [orig, od], [dest, dd] ];
+  routeLegs.forEach(([ap, w]) => {
+    const vis = w.hourly.visibility ? w.hourly.visibility[0] : 10000;
+    const gust = w.current.wind_gusts_10m || 0;
+    const rain = w.daily.precipitation_probability_max[0] || 0;
+    if (vis < 1500) { score += 35; rules.push(`${ap.code}: Low visibility (${Math.round(vis)} m) → +35`); }
+    else if (vis < 4000) { score += 15; rules.push(`${ap.code}: Reduced visibility (${Math.round(vis)} m) → +15`); }
+    if (gust >= 45) { score += 25; rules.push(`${ap.code}: High wind gusts (${gust} km/h) → +25`); }
+    else if (gust >= 30) { score += 10; rules.push(`${ap.code}: Moderate wind gusts (${gust} km/h) → +10`); }
+    if (rain >= 80) { score += 20; rules.push(`${ap.code}: High rain probability (${rain}%) → +20`); }
+    if (w.current.weather_code >= 95) { score += 30; rules.push(`${ap.code}: Thunderstorm code detected → +30`); }
+  });
+  score = Math.min(100, score);
+
+  const badge = document.getElementById('riskLevelBadge');
+  badge.className = 'badge fs-6 mt-2 ' + (score < 30 ? 'risk-badge-low' : score < 60 ? 'risk-badge-mod' : 'risk-badge-high');
+  badge.textContent = score < 30 ? 'LOW DELAY RISK' : score < 60 ? 'MODERATE DELAY RISK' : 'HIGH DELAY RISK';
+  document.getElementById('riskScoreVal').textContent = `${score}/100`;
+  document.getElementById('passengerAdvisory').textContent = score >= 60
+    ? `Elevated weather risk on ${orig.code} → ${dest.code}. Check airline flight status before heading to the airport.`
+    : score >= 30
+      ? `Minor weather factors along ${orig.code} → ${dest.code}. Monitor flight updates.`
+      : `Favorable weather conditions along ${orig.code} → ${dest.code}.`;
+
+  const renderAirportCard = (title, ap, w) => `
+    <div class="small text-info fw-semibold">${title}</div>
+    <h5 class="mb-1">${ap.code}</h5>
+    <div class="small text-secondary mb-2">${ap.name}</div>
+    <div class="fs-3 fw-bold">${w.current.temperature_2m}°C ${weatherInfo(w.current.weather_code).icon}</div>
+    <div class="small mt-2">Visibility: <strong>${Math.round((w.hourly.visibility[0] || 10000) / 1000)} km</strong></div>
+    <div class="small">Wind / Gusts: <strong>${w.current.wind_speed_10m} / ${w.current.wind_gusts_10m} km/h</strong></div>
+    <div class="small">Rain Chance: <strong>${w.daily.precipitation_probability_max[0] || 0}%</strong></div>
+  `;
+  document.getElementById('originCard').innerHTML = renderAirportCard('ORIGIN', orig, od);
+  document.getElementById('destCard').innerHTML = renderAirportCard('DESTINATION', dest, dd);
+  document.getElementById('triggeredRules').innerHTML = rules.length
+    ? rules.map(r => `<li>${r}</li>`).join('')
+    : '<li class="text-success">No high-risk weather thresholds triggered at either airport.</li>';
+}
+
+async function saveCurrentFavorite() {
+  const res = await fetch('/api/favorites', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      cityName: currentCity.name,
+      admin1: currentCity.admin1,
+      country: currentCity.country,
+      latitude: currentCity.lat,
+      longitude: currentCity.lon
+    })
+  });
+  if (res.ok) {
+    document.getElementById('favBtn').textContent = '✅ Saved!';
+    setTimeout(() => document.getElementById('favBtn').textContent = '⭐ Save Favorite', 1800);
+  }
+}
+
+async function removeFavorite(id) {
+  await fetch(`/api/favorites/${id}`, { method: 'DELETE' });
+  loadFavoritesAndHistory();
+}
+
+async function loadFavoritesAndHistory() {
+  const [favRes, histRes] = await Promise.all([fetch('/api/favorites'), fetch('/api/history')]);
+  const favs = await favRes.json();
+  const hist = await histRes.json();
+
+  const favGrid = document.getElementById('favoritesGrid');
+  if (!favs.length) {
+    favGrid.innerHTML = '<div class="text-secondary small">No favorite cities saved yet. Click "⭐ Save Favorite" on the Overview tab.</div>';
+  } else {
+    favGrid.innerHTML = favs.map(f => `
+      <div class="col-md-6">
+        <div class="p-3 rounded-3 d-flex justify-content-between align-items-center" style="background:#1e293b">
+          <div>
+            <div class="fw-semibold">${f.cityName}</div>
+            <small class="text-secondary">${f.admin1 ? f.admin1 + ', ' : ''}${f.country || ''}</small>
+          </div>
+          <div class="d-flex gap-1">
+            <button class="btn btn-sm btn-outline-info" onclick="openFavorite('${f.cityName.replace(/'/g, "\\'")}', '${(f.admin1 || '').replace(/'/g, "\\'")}', '${(f.country || '').replace(/'/g, "\\'")}', ${f.latitude}, ${f.longitude})">Open</button>
+            <button class="btn btn-sm btn-outline-danger" onclick="removeFavorite(${f.id})">✕</button>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  const freq = {};
+  hist.forEach(h => freq[h.cityName] = (freq[h.cityName] || 0) + 1);
+  const top = Object.entries(freq).sort((a, b) => b[1] - a[1])[0];
+  document.getElementById('topSearchedBadge').textContent = top ? `Most searched: ${top[0]} (${top[1]}×)` : 'Most searched: --';
+
+  document.getElementById('historyTableBody').innerHTML = hist.length
+    ? hist.map(h => `<tr><td>${h.cityName}</td><td>${h.latitude.toFixed(2)}, ${h.longitude.toFixed(2)}</td><td>${(h.searchedAt || '').replace('T', ' ').slice(0, 19)}</td></tr>`).join('')
+    : '<tr><td colspan="3" class="text-secondary">No searches recorded yet.</td></tr>';
+}
+
+function openFavorite(name, admin1, country, lat, lon) {
+  currentCity = { name, admin1, country, lat, lon };
+  loadCityWeather(currentCity, false);
+  bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="#tab-overview"]')).show();
+}
+
+populateAirports();
+loadCityWeather(currentCity, false);
+</script>
+</body>
+</html>
